@@ -1,0 +1,579 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>EPD / EPDA · 路径空间熵产蒸馏</title>
+<meta name="description" content="面向图像/视频/音频/多模态少步生成的 EPD：路径 action 训练 + 完整 log-ratio 的 Jarzynski 纠偏 + 端点锚。含理论修正、32 组实验、架构与外部评审。">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22%3E%3Ccircle cx=%2216%22 cy=%2216%22 r=%2210%22 fill=%22%232f4f7f%22/%3E%3C/svg%3E">
+<link rel="stylesheet" href="assets/katex/katex.min.css">
+<link rel="stylesheet" href="assets/style.css">
+<style>
+:root{
+  --paper:#f4f5f1;--paper-2:#fbfbf7;--ink:#181b20;--muted:#63665e;
+  --line:#d7d6cc;--line-strong:#b7b5a8;
+  --accent:#2f4f7f;--accent-soft:#c9d6e8;--teal:#1f6f6b;--gold:#a97a22;--ok:#2f6b47;
+}
+body{background-image:radial-gradient(circle at 18% 8%,rgba(47,79,127,.055),transparent 42%),
+                   radial-gradient(circle at 88% 22%,rgba(31,111,107,.055),transparent 38%)}
+.brand .dot{box-shadow:0 0 0 4px rgba(47,79,127,.12)}
+.quote{background:rgba(47,79,127,.04)}
+.bar .fill{background:var(--teal)}
+.bar:nth-child(2n) .fill{background:var(--accent)}
+.katex-display{overflow-x:auto;overflow-y:hidden;padding:3px 0}
+.katex-display>.katex{white-space:nowrap}
+@media (max-width:760px){
+  .katex-display{font-size:.9em}
+}
+.topbar{background:rgba(244,245,241,.93)}
+@media (max-width:900px){
+  .topbar .inner{height:auto;padding:10px 18px;flex-wrap:wrap;row-gap:8px}
+  .topnav{display:flex;width:100%;overflow-x:auto;gap:15px;font-size:12.5px;padding-bottom:3px;scrollbar-width:none}
+  .topnav::-webkit-scrollbar{display:none}
+  .topnav a{white-space:nowrap}
+  .result-table table{min-width:680px}
+  .arch-cap{flex-direction:column;gap:6px}
+  .arch-cap .k{white-space:nowrap}
+  .hero-art .cap{display:none}
+}
+@media (max-width:560px){
+  .hero h1{font-size:34px}
+}
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="inner">
+    <div class="brand"><span class="dot"></span>EPD / EPDA <small>v2 · 2026-11-30</small></div>
+    <nav class="topnav">
+      <a href="#frontier">前沿</a>
+      <a href="#gap">缺口</a>
+      <a href="#math">数学</a>
+      <a href="#arch">架构</a>
+      <a href="#proto">原型</a>
+      <a href="#design">实验</a>
+      <a href="#review">评审</a>
+      <a href="#limits">边界</a>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+
+<!-- ================= HERO ================= -->
+<section class="hero">
+  <div class="hero-grid">
+    <div>
+      <div class="kicker">Algorithm Design · Generative Models · External Review</div>
+      <h1>路径，<br>比终点更早<span class="thin">暴露问题。</span></h1>
+      <p class="sub">EPD / EPDA —— 路径空间熵产蒸馏。少步学生有两种误差：走过的轨迹偏离教师多少（路径误差），最终样本偏离数据多少（端点误差）。路径 KL 只直接控制前者；端点锚与 Jarzynski 纠偏补后者。</p>
+      <div class="meta">
+        <span><i></i>146 篇定向扫描</span>
+        <span><i></i>32 组实验 · 16/16 断言</span>
+        <span><i></i>上界数值验证</span>
+        <span><i></i>ChatGPT 25,629 字符评审</span>
+      </div>
+    </div>
+    <div class="hero-art">
+      <svg viewBox="0 0 360 340" role="img" aria-label="教师路径与学生路径：路径误差与端点误差">
+        <defs>
+          <marker id="b" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#2f4f7f"/></marker>
+          <marker id="r" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#b8402a"/></marker>
+        </defs>
+        <!-- data modes -->
+        <g fill="rgba(47,79,127,.09)" stroke="#2f4f7f" stroke-width="1" stroke-dasharray="2 3">
+          <circle cx="72" cy="86" r="24"/><circle cx="288" cy="86" r="24"/>
+          <circle cx="72" cy="268" r="24"/><circle cx="288" cy="268" r="24"/>
+        </g>
+        <text x="52" y="126" font-size="10" fill="#63665e">p₀ 模态</text>
+        <!-- start -->
+        <circle cx="180" cy="24" r="5" fill="#181b20"/>
+        <text x="192" y="28" font-size="10" fill="#63665e">x_K ~ N(0,I)</text>
+        <!-- teacher path -->
+        <path d="M180,30 C180,90 246,64 288,86" fill="none" stroke="#2f4f7f" stroke-width="1.8" marker-end="url(#b)"/>
+        <text x="246" y="56" font-size="10.5" fill="#2f4f7f">教师 P</text>
+        <!-- student path -->
+        <path d="M180,30 C142,96 232,118 210,186" fill="none" stroke="#b8402a" stroke-width="1.8" marker-end="url(#r)"/>
+        <text x="128" y="166" font-size="10.5" fill="#b8402a">学生 Q</text>
+        <text x="196" y="204" font-size="9.5" fill="#b8402a">q_K（偏中间）</text>
+        <!-- correction arrow -->
+        <path d="M216,190 C244,166 260,118 284,98" fill="none" stroke="#b8402a" stroke-width="1.2" stroke-dasharray="4 3" marker-end="url(#r)"/>
+        <text x="232" y="150" font-size="9" fill="#b8402a">Jarzynski 纠偏</text>
+        <!-- path vs endpoint -->
+        <line x1="26" y1="312" x2="334" y2="312" stroke="#b7b5a8" stroke-width="1"/>
+        <text x="26" y="334" font-size="9.5" fill="#63665e">路径 KL 小 ≠ 端点对：Λ 的方差与教师离散化缺口才是代价</text>
+      </svg>
+      <div class="cap">FIG. 0 — 同一初值，两条路径，两个误差</div>
+    </div>
+  </div>
+
+  <div class="stat-grid">
+    <div class="stat"><div class="v">0</div><div class="k">本地 14,374 篇中 Jarzynski / 涨落定理 / 随机热力学标题</div></div>
+    <div class="stat"><div class="v">146</div><div class="k">10 组查询 · 定向 arXiv 扫描</div></div>
+    <div class="stat acc"><div class="v">16<small>/16</small></div><div class="k">原型断言通过（含 3 条负结果）</div></div>
+    <div class="stat"><div class="v">25,629</div><div class="k">外部评审字符 · 已全文归档</div></div>
+  </div>
+
+  <div class="abstract">
+    <div class="lab">摘要<br>ABSTRACT</div>
+    <div>
+      <p><span class="drop">少</span>步生成的核心矛盾不是“步数少”，而是“少步之后误差落在哪里”。端点蒸馏（ED）只压终点，学生轨迹在路径层面做功巨大：K=2→8 时 <em>E</em>[Λ] 从 25.9 涨到 449，ESS 从 19 掉到 1.6，重加权完全不可用。路径蒸馏（EPD）反过来，把学生自己轨迹上的路径 action 当损失，<em>E</em>[Λ] 压到 0.4–0.8、ESS 保持数百；但它优化的是“到 K 步离散教师”的 KL，不是“到数据”的 KL。</p>
+      <p>本报告给出三个严格区分：连续教师 <em>P</em>、K 步离散教师 <em>P<sup>K</sup></em>、学生 <em>Q<sup>K</sup></em>。精确等式只对 <em>Q<sup>K</sup></em> 与 <em>P<sup>K</sup></em> 成立；样本 KL 上界也只对 <em>p<sub>K</sub></em> 成立。数值验证：EPD K=2 的 <em>KL</em>(<em>q</em>‖<em>p<sub>K</sub></em>)=0.236 ≤ <em>E</em>[Λ]=0.414；但对 200 步教师 <em>KL</em>(<em>q</em>‖<em>p</em><sub>200</sub>)=4.20，缺口正是教师 Euler 离散化（<em>KL</em>(<em>p<sub>K</sub></em>‖<em>p</em><sub>200</sub>)=3.59）。</p>
+      <p>于是算法分成两件可分开检验的事：<strong>EPD</strong> 用路径 action 训练、用完整 log-ratio Λ 做 Jarzynski 纠偏与 ESS 诊断；<strong>EPDA</strong> 再加端点锚 λ·<em>L</em><sub>ED</sub>，把目标从 <em>p<sub>K</sub></em> 拉回 <em>p<sub>0</sub></em>。λ 从 0 到 2 是单调权衡：λ=2 时 K=2 raw MMD 0.00445（优于 ED 0.00487 / SM 0.00561），K=4 0.00055（与 SM 持平），但 ESS 降到 282/81；λ=∞（ED）raw 反而略差于 λ=2，ESS 崩到 19/4.1。<strong>路径可逆性与端点保真度不可兼得</strong>——这是本轮最硬的实验结论，也是后续四模态实验要围绕的核心。</p>
+    </div>
+  </div>
+</section>
+
+<!-- ================= SURVEY ================= -->
+<section id="frontier">
+  <div class="sec-head"><div class="sec-num">01 / SURVEY</div><h2>少步生成极热，非平衡热力学的正确性工具为零</h2></div>
+  <p class="lede">本地 14,374 篇（2022–2026）语料里，<code>distillation</code> 774 篇、<code>flow matching</code> 292 篇、<code>few-step</code> 179 篇；而 <code>Jarzynski</code>、<code>fluctuation theorem</code>、<code>stochastic thermodynamics</code> 三个词条的标题命中都是 0。定向 arXiv 扫描 10 组查询、157 条原始命中、146 个唯一 ID，逐篇读摘要。</p>
+
+  <div class="bars">
+    <div class="bar"><div class="lab">distillation</div><div class="track"><div class="fill" style="width:100%"></div></div><div class="n">774</div></div>
+    <div class="bar"><div class="lab">flow matching</div><div class="track"><div class="fill" style="width:38%"></div></div><div class="n">292</div></div>
+    <div class="bar"><div class="lab">few-step</div><div class="track"><div class="fill" style="width:23%"></div></div><div class="n">179</div></div>
+    <div class="bar"><div class="lab">stochastic thermodynamics</div><div class="track"><div class="fill" style="width:0.6%"></div></div><div class="n">0</div></div>
+    <div class="bar"><div class="lab">Jarzynski</div><div class="track"><div class="fill" style="width:0.6%"></div></div><div class="n">0</div></div>
+    <div class="bar"><div class="lab">fluctuation theorem</div><div class="track"><div class="fill" style="width:0.6%"></div></div><div class="n">0</div></div>
+  </div>
+  <div class="bar-note">COUNT = 本地语料标题命中数；0 的三条用 0.6% 宽度仅作可见标记。</div>
+
+  <div class="table-wrap result-table">
+    <table>
+      <thead><tr><th>论文</th><th>做了什么</th><th>没做什么</th></tr></thead>
+      <tbody>
+        <tr><td><span class="mono">2606.18290</span><br>Stochastic Thermodynamics &amp; SDE Generative Models</td><td>定义扩散轨迹的 work / heat / 熵产；广义 Jarzynski；证明加权 score matching = 路径熵产；提出“超额功”作为模型质量指标。</td><td>只做分析/诊断；没把熵产变成训练目标；没做少步蒸馏。</td></tr>
+        <tr><td><span class="mono">2606.17252</span><br>Stochastic Thermodynamics of Score Matching</td><td>TAEP 涨落定理；score matching 是 TAEP 均值。</td><td>分析型；无学生轨迹、无蒸馏。</td></tr>
+        <tr><td><span class="mono">2506.07843</span><br>Jarzynski Reweighting for EBM</td><td>用 Jarzynski 重加权纠离散误差、训练 EBM。</td><td>不做蒸馏；不训练学生轨迹。</td></tr>
+        <tr><td><span class="mono">2410.02711</span><br>NETS</td><td>AIS 提议漂移学习，降低权重方差。</td><td>学采样提议，不是少步学生。</td></tr>
+        <tr><td><span class="mono">2605.06376</span><br>CDM</td><td>连续时间分布匹配，把 DMD 从离散锚点连续化。</td><td>分布级散度，不是路径 KL；无熵产诊断。</td></tr>
+        <tr><td><span class="mono">2611.12978</span> TRD · <span class="mono">2611.31969</span> DexOPD · <span class="mono">2611.04386</span> StepX-OPD</td><td>轨迹正则分布蒸馏 / 双外推多教师 OPD / 能力+少步合并。</td><td>on-policy teacher drift matching；没有完整路径 log-ratio 重加权与路径/端点分解。</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="table-cap">表 1 — 已占位置与缺口。on-policy 蒸馏本身已拥挤；EPD 的差异必须落在“路径测度修正 + 可诊断性”，而不是“又一个 on-policy 蒸馏”。</div>
+
+  <div class="quote">把扩散的熵产解释成 score matching，已经有人做了；把熵产<strong>当成学生轨迹的训练损失</strong>、再用<strong>完整路径密度比</strong>做纠偏，并明确它只对离散教师有保证——这是空白。<span class="who">— 本轮的缺口判断</span></div>
+</section>
+
+<!-- ================= GAP ================= -->
+<section id="gap">
+  <div class="sec-head"><div class="sec-num">02 / GAP</div><h2>三个缺口，不是一个 loss 能补的</h2></div>
+  <div class="grid-3">
+    <div class="card accent"><span class="tag">GAP 01</span><h4>分析型，不是算法型</h4><p>2606.18290 证明“加权 score matching = 路径熵产”，并建议用超额功度量模型好坏；但它没有把熵产写进训练目标，也没有少步学生。诊断工具没有变成优化工具。</p></div>
+    <div class="card teal"><span class="tag">GAP 02</span><h4>目标错位：p<sub>K</sub> ≠ p<sub>0</sub></h4><p>路径 KL 的精确上界只对 K 步离散教师的端点 p<sub>K</sub> 成立。K 越小，p<sub>K</sub> 离数据 p<sub>0</sub> 越远；把路径 KL 压到很小，端点仍可能很差。这是纯 EPD 在 K=2 输给 ED 的根因。</p></div>
+    <div class="card gold"><span class="tag">GAP 03</span><h4>路径误差与端点误差没有分解</h4><p>ED 只压端点、路径项爆炸；EPD 只压路径、端点项不够。两者不是替代关系，而是两个可加项：KL(Q‖P)=KL(q<sub>K</sub>‖p<sub>K</sub>)+I<sub>path</sub>。算法设计必须同时回答“压哪一项、拿什么补另一项”。</p></div>
+  </div>
+
+  <div class="quote">路径 KL 小，不等于端点对。路径 KL 只保证“到离散教师的整条轨迹”接近；端点对不对，取决于教师自己有没有把离散化误差带进来。<span class="who">— 本轮最重要的理论修正</span></div>
+</section>
+
+<!-- ================= MATH ================= -->
+<section id="math">
+  <div class="sec-head"><div class="sec-num">03 / MATH</div><h2>三个对象，两个量，一条分解</h2></div>
+  <p class="lede">所有精确等式只对同一 K 步链成立。连续教师是目标，但学生只通过 K 步离散教师与它相连；混用这三个对象，就会得到“路径 KL 很小但样本很差”的假象。</p>
+
+  <h3>3.1 三个概率对象</h3>
+  <div class="table-wrap result-table">
+    <table>
+      <thead><tr><th>对象</th><th>定义</th><th>端点分布</th><th>用途</th></tr></thead>
+      <tbody>
+        <tr><td>连续教师 <em>P</em></td><td>200 步 PF-ODE / 反 SDE，漂移 b<sub>T</sub>(x,t)</td><td class="num">p<sub>0</sub> ≈ p<sub>data</sub></td><td>端点锚的目标</td></tr>
+        <tr><td>K 步离散教师 <em>P<sup>K</sup></em></td><td>同一 b<sub>T</sub> 的 K 步 Euler–Maruyama 链</td><td class="num">p<sub>K</sub>（有 O(Δt) 偏差）</td><td>路径等式的参照</td></tr>
+        <tr><td>学生 <em>Q<sup>K</sup></em></td><td>K 步 Euler–Maruyama，漂移 b<sub>θ</sub></td><td class="num">q<sub>K</sub></td><td>被训练、被纠偏</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="table-cap">表 2 — 三者初值同为 N(0,I)，扩散系数同为 g²(t)=β(t)。</div>
+
+  <h3>3.2 两个量：action A 与 log-ratio Λ</h3>
+  <p>单步（δb<sub>k</sub> = b<sub>θ</sub>(x<sub>k</sub>,t<sub>k</sub>) − b<sub>T</sub>(x<sub>k</sub>,t<sub>k</sub>)，x<sub>k+1</sub> = x<sub>k</sub> + b<sub>θ</sub>Δt + √(β<sub>k</sub>Δt) ε<sub>k</sub>）：</p>
+  \[
+  A_k=\frac{\|\delta b_k\|^2}{2\beta_k}\Delta t,
+  \qquad
+  \Lambda_k=\frac{\|\delta b_k\|^2}{2\beta_k}\Delta t+\sqrt{\frac{\Delta t}{\beta_k}}\,\delta b_k^\top\varepsilon_k .
+  \]
+  <p><strong>A<sub>k</sub></strong> 是 action（熵产率的离散积分），逐点非负，训练用它；<strong>Λ<sub>k</sub></strong> 是完整单步 log-ratio <em>log q<sub>θ</sub>(x<sub>k+1</sub>|x<sub>k</sub>) / p<sub>T</sub>(x<sub>k+1</sub>|x<sub>k</sub>)</em>，可正可负，重加权用它。二者关系是 <em>Λ<sub>k</sub> = A<sub>k</sub> + 鞅项</em>，且 <em>E<sub>Q</sub>[Λ<sub>k</sub>|x<sub>k</sub>] = A<sub>k</sub></em>。</p>
+  <p class="small muted">实现口径：Λ<sub>k</sub> 由二次差 <code>(‖x<sub>k+1</sub>−x<sub>k</sub>−b<sub>T</sub>Δt‖² − ‖x<sub>k+1</sub>−x<sub>k</sub>−b<sub>θ</sub>Δt‖²)/(2β<sub>k</sub>Δt)</code> 精确算出；训练损失用 A（连续时间版本对每个粗区间取 M<sub>SUB</sub>=8 个子步积分）。</p>
+
+  <h3>3.3 两个精确等式</h3>
+  \[
+  \mathbb E_{Q^K}[A]=\mathrm{KL}(Q^K\|P^K),
+  \qquad
+  \mathbb E_{Q^K}[e^{-\Lambda}]=1 .
+  \]
+  <p>第二式是离散 Jarzynski / 重要性恒等式：Λ = log(dQ<sup>K</sup>/dP<sup>K</sup>)，故 e<sup>−Λ</sup> = dP<sup>K</sup>/dQ<sup>K</sup>，期望为 1（初值相同）。它不是“把 KL 积分项当密度比”——Λ 含鞅项，A 只是它的条件期望。</p>
+
+  <h3>3.4 样本 KL 上界：只对离散教师成立</h3>
+  \[
+  \mathrm{KL}(q_K\|p_K)\ \le\ \mathrm{KL}(Q^K\|P^K)=\mathbb E_{Q^K}[\Lambda]=\mathbb E_{Q^K}[A].
+  \]
+  <p>但对数据分布<strong>不成立</strong>：<em>KL(q<sub>K</sub>‖p<sub>0</sub>) ≤ E[A]</em> 一般不成立，因为 p<sub>K</sub> ≠ p<sub>0</sub>。缺口是教师离散化误差 <em>KL(p<sub>K</sub>‖p<sub>0</sub>)</em>。K 越小，缺口越大。</p>
+
+  <div class="table-wrap result-table">
+    <table>
+      <thead><tr><th>学生（K=2）</th><th>E[Λ]</th><th>KL(q‖p<sub>K</sub>)</th><th>KL(q‖p<sub>200</sub>)</th><th>KL(p<sub>K</sub>‖p<sub>200</sub>)</th><th>Λ 负值占比</th></tr></thead>
+      <tbody>
+        <tr><td>EPD</td><td class="num">0.414</td><td class="num win">0.236 ≤ 0.414 ✓</td><td class="num">4.20 ✗</td><td class="num">3.59</td><td class="num">32.8%</td></tr>
+        <tr><td>EPDA λ=2</td><td class="num">0.572</td><td class="num win">0.057 ≤ 0.572 ✓</td><td class="num">3.72 ✗</td><td class="num">3.59</td><td class="num">28.8%</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="table-cap">表 3 — 4000 样本，KDE 带宽 0.2。上界对 p<sub>K</sub> 成立；对 p<sub>200</sub> 不成立。Λ 逐轨迹最小 −3.31，所以 E[e<sup>−Λ</sup>]=1.017 完全正常（它不是逐点非负的 A）。数据：<code>results/bound_check.json</code>。</div>
+
+  <h3>3.5 路径-端点信息分解</h3>
+  \[
+  \mathrm{KL}(Q^K\|P^K)
+  =\underbrace{\mathrm{KL}(q_K\|p_K)}_{\text{端点误差}}
+  +\underbrace{\mathbb E_{q_K}\big[\mathrm{KL}(Q^K(\omega\mid x_K)\|P^K(\omega\mid x_K))\big]}_{\text{条件路径误差 }I_{\mathrm{path}}}.
+  \]
+  <p>这条恒等式解释了全部实验现象：路径 KL 小，只保证两项之和小；ED 只压端点项，路径项可以爆炸（E[Λ] 25.9→449）；Jarzynski 重加权只能把 q<sub>K</sub> 纠向 p<sub>K</sub>，不能纠 p<sub>K</sub>→p<sub>0</sub> 的离散化缺口。</p>
+
+  <h3>3.6 EPDA：端点锚补目标偏差</h3>
+  \[
+  \mathcal L_{\mathrm{EPDA}}=\mathcal L_{\mathrm{EPD}}+\lambda\,\mathcal L_{\mathrm{ED}},
+  \qquad
+  \mathcal L_{\mathrm{ED}}=\|x_0^{\text{student}}-x_0^{\text{teacher PF-ODE}}\|^2 .
+  \]
+  <p>λ=0 是纯 EPD（最可逆、原始质量差）；λ→∞ 退回 ED（原始质量好、熵产爆炸）。中间是一条可解释的 Pareto 前沿：</p>
+
+  <div class="table-wrap result-table">
+    <table>
+      <thead><tr><th>K</th><th>λ=0（EPD）</th><th>λ=0.5</th><th>λ=1</th><th>λ=2</th><th>ED（λ=∞）</th></tr></thead>
+      <tbody>
+        <tr><td>2</td><td class="num">MMD 0.0219 · ESS 1088</td><td class="num">0.00724 · 789</td><td class="num">0.00496 · 457</td><td class="num win">0.00445 · 282</td><td class="num">0.00487 · 19</td></tr>
+        <tr><td>4</td><td class="num">0.00538 · 660</td><td class="num">0.00072 · 488</td><td class="num">0.00072 · 156</td><td class="num win">0.00055 · 81</td><td class="num">0.00578 · 4.1</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="table-cap">表 4 — raw MMD · ESS（3000 样本）。λ 从 0 到 2，raw 质量单调改善、ESS 单调下降；λ=∞（ED）raw 反而略差于 λ=2，ESS 崩到 19/4.1。λ=2 在 K=2/K=4 的 raw MMD 都优于 ED，但重加权能力显著弱于纯 EPD。</div>
+
+  <div class="quote">这不是“EPD 失效”，而是“路径可逆性与端点保真度不可兼得”。λ 是这两件事之间的汇率。<span class="who">— Pareto 解释</span></div>
+</section>
+
+<!-- ================= ARCH ================= -->
+<section id="arch">
+  <div class="sec-head"><div class="sec-num">04 / ARCHITECTURE</div><h2>四种模态，一个 drift，一个 work meter</h2></div>
+  <p class="lede">架构只保留必要部件：模态 tokenizer 不共享；共享 DiT 加模态 adapter 与模态归一化；drift head 共享主体 + 模态输出投影；<strong>删除 entropy head</strong>——A 与 Λ 可由 b<sub>θ</sub>、b<sub>T</sub> 和实际噪声解析算出。文本只做条件，不做扩散状态。</p>
+
+  <div class="arch">
+    <svg viewBox="0 0 900 400" role="img" aria-label="EPD 四模态架构：tokenizer、共享 DiT、drift head、冻结教师、work meter、ESS">
+      <defs>
+        <marker id="a1" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#2f4f7f"/></marker>
+        <marker id="a2" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#b8402a"/></marker>
+      </defs>
+      <!-- left tokenizers -->
+      <g font-family="Noto Sans CJK SC, sans-serif" font-size="11">
+        <rect x="18" y="40" width="252" height="50" rx="4" fill="rgba(47,79,127,.06)" stroke="#2f4f7f"/>
+        <text x="32" y="62" fill="#2f4f7f">图像 latent</text><text x="32" y="78" fill="#63665e" font-size="9.5">2D VAE + patchify</text>
+        <rect x="18" y="104" width="252" height="50" rx="4" fill="rgba(47,79,127,.06)" stroke="#2f4f7f"/>
+        <text x="32" y="126" fill="#2f4f7f">视频 latent</text><text x="32" y="142" fill="#63665e" font-size="9.5">3D VAE + spacetime patch</text>
+        <rect x="18" y="168" width="252" height="50" rx="4" fill="rgba(47,79,127,.06)" stroke="#2f4f7f"/>
+        <text x="32" y="190" fill="#2f4f7f">音频 latent</text><text x="32" y="206" fill="#63665e" font-size="9.5">mel / 1D patchify</text>
+        <rect x="18" y="232" width="252" height="50" rx="4" fill="rgba(169,122,34,.07)" stroke="#a97a22"/>
+        <text x="32" y="254" fill="#a97a22">文本条件</text><text x="32" y="270" fill="#63665e" font-size="9.5">LLM encoder（只做条件）</text>
+      </g>
+      <!-- arrows to DiT -->
+      <g stroke="#2f4f7f" stroke-width="1.1" fill="none" marker-end="url(#a1)">
+        <path d="M270,65 C292,65 292,150 300,160"/>
+        <path d="M270,129 C292,129 292,152 300,164"/>
+        <path d="M270,193 C292,193 292,168 300,168"/>
+        <path d="M270,257 C292,257 292,180 300,174"/>
+      </g>
+      <!-- DiT -->
+      <rect x="300" y="60" width="260" height="176" rx="5" fill="rgba(31,111,107,.06)" stroke="#1f6f6b" stroke-width="1.3"/>
+      <text x="318" y="86" font-family="Noto Sans CJK SC, sans-serif" font-size="13" fill="#1f6f6b" font-weight="700">共享 DiT backbone</text>
+      <g font-family="Noto Sans CJK SC, sans-serif" font-size="10.5" fill="#3d3a32">
+        <text x="318" y="110">adaLN-Zero(t_k, modality)</text>
+        <text x="318" y="132">+ modality adapter / norm</text>
+        <text x="318" y="154">K-step weight sharing</text>
+        <text x="318" y="176">t_k ∈ {1, 1−Δt, …, 0}</text>
+      </g>
+      <text x="318" y="208" font-family="Noto Sans Mono CJK SC, monospace" font-size="9.5" fill="#63665e">BPTT / gradient checkpointing</text>
+      <!-- drift head -->
+      <rect x="330" y="258" width="200" height="42" rx="4" fill="rgba(47,79,127,.08)" stroke="#2f4f7f"/>
+      <text x="352" y="284" font-family="Noto Sans CJK SC, sans-serif" font-size="12" fill="#2f4f7f">drift head b_θ（共享主体）</text>
+      <path d="M430,236 L430,258" stroke="#2f4f7f" stroke-width="1.2" fill="none" marker-end="url(#a1)"/>
+      <!-- rollout -->
+      <rect x="300" y="318" width="260" height="42" rx="4" fill="rgba(47,79,127,.05)" stroke="#2f4f7f" stroke-dasharray="3 2"/>
+      <text x="318" y="344" font-family="Noto Sans CJK SC, sans-serif" font-size="11" fill="#3d3a32">K-step rollout（学生自己的轨迹）</text>
+      <path d="M430,300 L430,318" stroke="#2f4f7f" stroke-width="1.2" fill="none" marker-end="url(#a1)"/>
+      <!-- teacher -->
+      <rect x="640" y="60" width="232" height="58" rx="4" fill="rgba(184,64,42,.06)" stroke="#b8402a"/>
+      <text x="656" y="84" font-family="Noto Sans CJK SC, sans-serif" font-size="12" fill="#b8402a">冻结教师 b_T(x,t)</text>
+      <text x="656" y="102" font-family="Noto Sans CJK SC, sans-serif" font-size="9.5" fill="#63665e">含 CFG 后的 drift；不更新</text>
+      <!-- work meter -->
+      <rect x="640" y="140" width="232" height="82" rx="4" fill="rgba(31,111,107,.07)" stroke="#1f6f6b"/>
+      <text x="656" y="162" font-family="Noto Sans CJK SC, sans-serif" font-size="12" fill="#1f6f6b" font-weight="700">work meter（逐 step）</text>
+      <text x="656" y="184" font-family="Noto Sans Mono CJK SC, monospace" font-size="9.5" fill="#3d3a32">A_k = ‖δb‖²/(2β_k) · Δt</text>
+      <text x="656" y="204" font-family="Noto Sans Mono CJK SC, monospace" font-size="9.5" fill="#3d3a32">Λ_k = A_k + √(Δt/β_k) δb·ε</text>
+      <!-- arrows teacher/work -->
+      <path d="M756,118 L756,140" stroke="#b8402a" stroke-width="1.2" fill="none" marker-end="url(#a2)"/>
+      <path d="M560,336 C610,330 620,210 640,190" stroke="#2f4f7f" stroke-width="1.2" fill="none" marker-end="url(#a1)"/>
+      <!-- loss -->
+      <rect x="640" y="244" width="232" height="58" rx="4" fill="rgba(47,79,127,.06)" stroke="#2f4f7f"/>
+      <text x="656" y="268" font-family="Noto Sans CJK SC, sans-serif" font-size="11" fill="#2f4f7f">L_EPD = Σ A_k (+ λ L_ED)</text>
+      <text x="656" y="288" font-family="Noto Sans CJK SC, sans-serif" font-size="9.5" fill="#63665e">L_ED：教师 200 步 PF-ODE 端点</text>
+      <path d="M756,222 L756,244" stroke="#1f6f6b" stroke-width="1.2" fill="none" marker-end="url(#a1)"/>
+      <!-- ESS -->
+      <rect x="640" y="324" width="232" height="58" rx="4" fill="rgba(169,122,34,.07)" stroke="#a97a22"/>
+      <text x="656" y="348" font-family="Noto Sans CJK SC, sans-serif" font-size="11" fill="#a97a22">推理：w = e^(−Λ)，ESS</text>
+      <text x="656" y="368" font-family="Noto Sans CJK SC, sans-serif" font-size="9.5" fill="#63665e">高→自归一化重采样；低→只报诊断</text>
+      <path d="M756,302 L756,324" stroke="#a97a22" stroke-width="1.2" fill="none" marker-end="url(#a1)"/>
+      <!-- gradient back to DiT -->
+      <path d="M640,272 C580,272 566,230 560,220" stroke="#b8402a" stroke-width="1.1" fill="none" stroke-dasharray="4 3" marker-end="url(#a2)"/>
+      <text x="566" y="258" font-family="Noto Sans Mono CJK SC, monospace" font-size="9" fill="#b8402a">∇θ</text>
+    </svg>
+  </div>
+  <div class="arch-cap">
+    <div>图 1 — 左：四种模态 tokenizer（文本只做条件）；中：共享 DiT + drift head + K 步 rollout；右：冻结教师 → A/Λ → L_EPD/L_ED → ESS。</div>
+    <div class="k">A 训练 · Λ 纠偏 · ESS 诊断</div>
+  </div>
+  <div class="arch-hint">移动端可横向滑动查看完整架构图</div>
+
+  <h3>4.1 四模态的具体配置</h3>
+  <div class="table-wrap result-table">
+    <table>
+      <thead><tr><th>模态</th><th>表示 / tokenizer</th><th>Backbone</th><th>K</th><th>主指标</th><th>最大风险</th></tr></thead>
+      <tbody>
+        <tr><td>图像</td><td>2D VAE latent 32×32×4 / 64×64×4</td><td>DiT-S/2 · DiT-B/2</td><td class="num">2/4/8/16</td><td>FID、KID、P/R、ESS</td><td>BPTT 显存；CFG drift</td></tr>
+        <tr><td>视频</td><td>3D VAE latent T×H×W×C；时空 patch</td><td>时空 factorized DiT</td><td class="num">2/4/8</td><td>FVD、PSNR、SSIM、temporal</td><td>Λ 方差随帧数增长；ESS 崩</td></tr>
+        <tr><td>音频</td><td>mel 80×T 或 1D waveform latent</td><td>AudioLDM UNet / 1D DiT</td><td class="num">2/4/8</td><td>FAD、CLAP、MOS</td><td>波形相位敏感；mel 域更稳</td></tr>
+        <tr><td>多模态</td><td>文本条件 + 图像/视频/音频 latent token</td><td>共享 DiT + 模态 adapter</td><td class="num">2/4</td><td>CLIP/CLAP、FVD、ESS</td><td>容量稀释；负迁移</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="table-cap">表 5 — 文本不作为 VP-SDE 的状态变量；若要做文本生成，必须用连续 embedding diffusion / logit-space diffusion / 离散扩散，另立理论。</div>
+
+  <div class="grid-3">
+    <div class="card accent"><span class="tag">DESIGN 01</span><h4>删除 entropy head</h4><p>A 与 Λ 可由 b<sub>θ</sub>、b<sub>T</sub> 和实际噪声解析算出。额外 head 只会引入近似误差、增加调参与论文复杂度；只有未来做方差缩减/control variates 时才考虑学习式权重估计。</p></div>
+    <div class="card teal"><span class="tag">DESIGN 02</span><h4>共享主干 + 模态 adapter</h4><p>四种模态的动力学结构不同（图像空间局部、视频时空耦合、音频高频、文本离散）。共享主干必须加模态专属 adapter 与归一化；三种架构对照：完全共享 / 共享+adapter / 完全独立。</p></div>
+    <div class="card gold"><span class="tag">DESIGN 03</span><h4>文本只做条件</h4><p>离散 token 不能直接塞进连续 VP-SDE；Girsanov 理论不适用。文本只做 cross-attention 条件；文本生成另立理论路线。</p></div>
+  </div>
+</section>
+
+<!-- ================= PROTO ================= -->
+<section id="proto">
+  <div class="sec-head"><div class="sec-num">05 / PROTOTYPE</div><h2>32 组实验：先证明机制，再谈 SOTA</h2></div>
+  <p class="lede">2D 四模态高斯混合（半径 2，σ=0.3，权重 0.4/0.3/0.2/0.1）；MLP 2→128→128→2；K 步共享权重、BPTT；1200 步全批量 512；评估 3000 样本。对照同容量同预算：ED（端点蒸馏）、SM（off-policy 加权 score matching）。24 组主实验（K=2/4/8 × 2 seeds）+ 8 组 λ 扫描。</p>
+
+  <h3>5.1 端点蒸馏的热力学不可逆性</h3>
+  <div class="figure">
+    <img src="assets/figures/fig_rho_vs_K.png" alt="E[Λ] 随 K 变化：ED 爆炸，EPD 平稳">
+    <div class="cap">图 2 — 纵轴 E[Λ]（log）。ED 随 K 爆炸：25.9→99.2→449.3；EPD 稳定在 0.41/0.53/0.79；EPDA λ=0.5 在 1.0 附近。数据：<code>results/final_summary.json</code>。</div>
+  </div>
+
+  <h3>5.2 主结果</h3>
+  <div class="table-wrap result-table">
+    <table>
+      <thead><tr><th>方法</th><th>K</th><th>raw MMD</th><th>重加权 MMD</th><th>mode L1</th><th>E[Λ]</th><th>ESS</th></tr></thead>
+      <tbody>
+        <tr><td>ED</td><td class="num">2</td><td class="num">0.00487±0.00060</td><td class="num">0.00637</td><td class="num">0.076</td><td class="num">25.9</td><td class="num">19.0</td></tr>
+        <tr><td>SM</td><td class="num">2</td><td class="num">0.00561±0.00101</td><td class="num">0.00598</td><td class="num">0.163</td><td class="num">0.036</td><td class="num">2755</td></tr>
+        <tr><td>EPD</td><td class="num">2</td><td class="num">0.02193±0.00090</td><td class="num win">0.00409±0.00026</td><td class="num">0.284</td><td class="num">0.407</td><td class="num win">1088</td></tr>
+        <tr><td>EPDA λ=2</td><td class="num">2</td><td class="num win">0.00445±0.00017</td><td class="num">0.01189</td><td class="num">0.140</td><td class="num">1.318</td><td class="num">282</td></tr>
+        <tr><td>ED</td><td class="num">4</td><td class="num">0.00578±0.00701</td><td class="num">0.0843</td><td class="num">0.034</td><td class="num">99.2</td><td class="num">4.1</td></tr>
+        <tr><td>SM</td><td class="num">4</td><td class="num">0.00056±0.00017</td><td class="num">0.00144</td><td class="num">0.056</td><td class="num">0.208</td><td class="num">1918</td></tr>
+        <tr><td>EPD</td><td class="num">4</td><td class="num">0.00538±0.00610</td><td class="num">0.00379</td><td class="num">0.134</td><td class="num">0.526</td><td class="num">660</td></tr>
+        <tr><td>EPDA λ=2</td><td class="num">4</td><td class="num win">0.00055±0.00000</td><td class="num">0.00999</td><td class="num win">0.032</td><td class="num">2.176</td><td class="num">81</td></tr>
+        <tr><td>ED</td><td class="num">8</td><td class="num">0.01515±0.01537</td><td class="num">0.433</td><td class="num">0.071</td><td class="num">449</td><td class="num">1.6</td></tr>
+        <tr><td>SM</td><td class="num">8</td><td class="num win">0.00010±0.00002</td><td class="num">0.00022</td><td class="num">0.030</td><td class="num">0.255</td><td class="num">1717</td></tr>
+        <tr><td>EPD</td><td class="num">8</td><td class="num">0.06507±0.02157</td><td class="num">0.0437</td><td class="num">0.546</td><td class="num">0.791</td><td class="num">611</td></tr>
+        <tr><td>EPDA λ=0.5</td><td class="num">8</td><td class="num">0.01988±0.00296</td><td class="num">0.00597</td><td class="num">0.325</td><td class="num">1.009</td><td class="num">89.5</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="table-cap">表 6 — mean ± sd，n=2 seeds。重加权 MMD 用 w=e<sup>−Λ</sup> 的自归一化经验分布。数据：<code>results/final_summary.json</code>。</div>
+
+  <h3>5.3 原始质量 vs 热力学纠偏</h3>
+  <div class="figure">
+    <img src="assets/figures/fig_mmd_raw_vs_rew.png" alt="K=2/K=4 各方法 raw 与重加权 MMD 对比">
+    <div class="cap">图 3 — 左 K=2，右 K=4。EPD 的 raw 差、但重加权后 K=2 最好（0.00409）；EPDA λ=2 的 raw 最好，但重加权变差（ESS 282/81）。ED 的重加权在 K=4 反而恶化到 0.084（ESS 4.1）。</div>
+  </div>
+
+  <h3>5.4 可逆性-质量 Pareto</h3>
+  <div class="figure">
+    <img src="assets/figures/fig_pareto.png" alt="ESS 与 raw MMD 的 Pareto 散点">
+    <div class="cap">图 4 — 横轴 raw MMD（越低越好），纵轴 ESS（越高越可纠偏）。ED 在右下（低 ESS、低 MMD），EPD 在左上（高 ESS、高 MMD），EPDA λ=2 在中间偏右下。没有免费午餐。</div>
+  </div>
+
+  <h3>5.5 上界验证：对 p<sub>K</sub> 成立，对 p<sub>0</sub> 不成立</h3>
+  <div class="figure">
+    <img src="assets/figures/fig_bound.png" alt="E[Λ]、KL(q||p_K)、KL(q||p_200) 柱状对比">
+    <div class="cap">图 5 — K=2。EPD：E[Λ]=0.414，KL(q‖p<sub>K</sub>)=0.236（≤ 上界），KL(q‖p<sub>200</sub>)=4.20（> 上界）。EPDA：0.572 / 0.057 / 3.72。教师离散化缺口 KL(p<sub>K</sub>‖p<sub>200</sub>)=3.59。数据：<code>results/bound_check.json</code>。</div>
+  </div>
+
+  <h3>5.6 断言清单（16/16）</h3>
+  <div class="checks">
+    <div class="check"><span class="ok">PASS</span><span class="n">教师自身 mode L1 &lt; 0.05（0.036）</span></div>
+    <div class="check"><span class="ok">PASS</span><span class="n">EPD 在 b=b<sub>T</sub> 时解析为零</span></div>
+    <div class="check"><span class="ok">PASS</span><span class="n">K=2：EPD+Jarzynski MMD &lt; ED raw（0.00409 &lt; 0.00487）</span></div>
+    <div class="check"><span class="ok">PASS</span><span class="n">K=2：EPD+Jarzynski MMD &lt; SM raw（0.00409 &lt; 0.00561）</span></div>
+    <div class="check"><span class="ok">PASS</span><span class="n">K=2：EPD ESS &gt; ED ESS（1088 &gt; 19）</span></div>
+    <div class="check"><span class="ok">PASS</span><span class="n">K=2：EPD E[Λ] &lt; ED E[Λ]（0.41 &lt; 25.9）</span></div>
+    <div class="check"><span class="ok">PASS</span><span class="n">K=2：E[e<sup>−Λ</sup>] ≈ 1（1.0172）</span></div>
+    <div class="check"><span class="ok">PASS</span><span class="n">ED 的 ESS 随 K 坍缩（K8 &lt; K2/5）</span></div>
+    <div class="check"><span class="ok">PASS</span><span class="n">λ=2：K=2 EPDA raw &lt; ED raw（0.00445 &lt; 0.00487）</span></div>
+    <div class="check"><span class="ok">PASS</span><span class="n">λ=2：K=2 EPDA raw &lt; SM raw（0.00445 &lt; 0.00561）</span></div>
+    <div class="check"><span class="ok">PASS</span><span class="n">λ=2：K=4 EPDA raw ≤ SM raw（0.00055 ≤ 0.00056，5% 容差）</span></div>
+    <div class="check"><span class="ok">PASS</span><span class="n">λ=2：K=4 EPDA mode L1 &lt; SM（0.032 &lt; 0.056）</span></div>
+    <div class="check"><span class="ok">PASS</span><span class="n">可逆性-质量权衡：EPD ESS &gt; EPDA λ=2 ESS（1088 &gt; 282）</span></div>
+    <div class="check"><span class="ok">NEG</span><span class="n">负结果：纯 EPD K=2 raw 不如 ED（0.02193 &gt; 0.00487）</span></div>
+    <div class="check"><span class="ok">NEG</span><span class="n">负结果：EPD K=8 模式坍缩（mode L1=0.546）</span></div>
+    <div class="check"><span class="ok">NEG</span><span class="n">负结果：EPDA λ=2 重加权失效（ESS=282 &lt; 300）</span></div>
+  </div>
+  <div class="bar-note">复现：<code>CUDA_VISIBLE_DEVICES='' /home/whu/workspace/servers/venv-comfy/bin/python tools/final_analysis.py</code>；<code>tools/anchor_sweep.py</code>；<code>tools/bound_check.py</code>。断言不过则退出码 1。</div>
+
+  <div class="quote">纯 EPD 在 K=8 模式坍缩（MMD 0.065，mode L1 0.546）——BPTT 穿过 8 步、共享权重、只有路径损失，优化落入“覆盖单模态”的局部解。这是真实失败模式，不是调参没调好；EPDA 的锚把它缓解到 0.020/0.325，但仍不如 SM。<span class="who">— 负结果披露</span></div>
+</section>
+
+<!-- ================= DESIGN ================= -->
+<section id="design">
+  <div class="sec-head"><div class="sec-num">06 / EXPERIMENT DESIGN</div><h2>先 CIFAR-10，再谈视频与多模态</h2></div>
+  <p class="lede">2D 合成只证明机制，不证明 SOTA。评审明确反对“直接上四模态统一 DiT”：连 2D 的理论闭环都没完成时，同时面对高维路径密度比、BPTT 显存、CFG、多模态条件分布，收益归因会失效。分四阶段。</p>
+
+  <div class="table-wrap result-table">
+    <table>
+      <thead><tr><th>阶段</th><th>模态</th><th>数据 / 教师</th><th>K</th><th>基线</th><th>指标</th><th>预算</th><th>seeds</th></tr></thead>
+      <tbody>
+        <tr><td>机制</td><td>2D 四模态混合</td><td>解析 score</td><td class="num">2/4/8</td><td>ED / SM</td><td>MMD、mode L1、E[Λ]、ESS</td><td>CPU 分钟</td><td class="num">2（已完成）</td></tr>
+        <tr><td>A</td><td>图像</td><td>CIFAR-10 / EDM</td><td class="num">2/4/8/16</td><td>ED / SM / OPD / CD / DMD</td><td>FID、KID、P/R、ESS</td><td>单卡小时-天</td><td class="num">≥5</td></tr>
+        <tr><td>A2</td><td>图像</td><td>CelebA 64 / VP-SDE</td><td class="num">2/4/8</td><td>同上</td><td>FID、ESS</td><td>单卡天</td><td class="num">≥5</td></tr>
+        <tr><td>B</td><td>视频</td><td>BAIR / latent video DiT</td><td class="num">2/4/8</td><td>ED / SM / OPD</td><td>FVD、PSNR、SSIM、temporal</td><td>多卡天</td><td class="num">≥5</td></tr>
+        <tr><td>B2</td><td>视频</td><td>UCF-101 16×64×64</td><td class="num">2/4</td><td>同上</td><td>FVD、VBench</td><td>多卡天</td><td class="num">≥5</td></tr>
+        <tr><td>C</td><td>音频</td><td>LibriSpeech / AudioLDM</td><td class="num">2/4/8</td><td>ED / SM / OPD</td><td>FAD、CLAP、MOS</td><td>单卡小时-天</td><td class="num">≥5</td></tr>
+        <tr><td>D</td><td>多模态</td><td>COCO / 统一 any-to-any</td><td class="num">2/4</td><td>各模态基线</td><td>CLIP/CLAP、FVD、ESS</td><td>多卡天</td><td class="num">≥5</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="table-cap">表 7 — 阶段 A 是必须项；B/C/D 是扩展。文本生成不在本轮范围（连续 VP-SDE 不适用于离散 token）。</div>
+
+  <h3>6.1 公平对照</h3>
+  <ul>
+    <li>同教师、同 K、同 NFE、同训练 token 数、同学生容量、同 seeds、同评估协议。</li>
+    <li>EPD 的额外成本 = 教师 drift 评估 K 次/样本（与学生前向同阶），不增加数量级。</li>
+    <li>关键对照：raw / 完整 Λ 重加权 / action-only 重加权 / 200 步教师端点。</li>
+    <li>统计：≥5 seeds；均值±sd；bootstrap 95% CI；报告每 seed 的 FID，不只报最好。</li>
+  </ul>
+
+  <h3>6.2 消融</h3>
+  <ul>
+    <li>on-policy vs off-policy（SM）；</li>
+    <li><code>1/(2β)</code> 权重 vs 均匀权重；</li>
+    <li>完整 Λ 重加权 vs action-only 重加权 vs 不重加权；</li>
+    <li>λ ∈ {0, 0.5, 1, 2, ∞}；M<sub>SUB</sub> ∈ {1, 4, 8, 16}；</li>
+    <li>ESS 阈值（0.1/0.3/0.5）对重加权的影响；</li>
+    <li>架构：Fully Shared / Shared+Adapter / Independent；梯度余弦相似度检测负迁移。</li>
+  </ul>
+
+  <div class="quote">失败判据：若 CIFAR-10 上 EPD/EPDA 的 FID 不优于同 K 的 ED/SM/CD，或 ESS ratio &lt; 1%，则算法在该模态不成立——如实报告，不调参硬凑。<span class="who">— 预注册的失败条件</span></div>
+</section>
+
+<!-- ================= REVIEW ================= -->
+<section id="review">
+  <div class="sec-head"><div class="sec-num">07 / REVIEW</div><h2>外部评审：Reject，但两条“致命错误”是误读</h2></div>
+  <p class="lede">按铁律，创新设计必须与 ChatGPT 对齐。评审全文 25,629 字符已归档。总体判断是“当前版本 Reject，修正理论后可到 Borderline”。我们逐条核对：<strong>10 条接受并已改，2 条是误读并给出反证</strong>。</p>
+
+  <div class="review-head">
+    <div class="review-card">
+      <div class="k">VERDICT · ChatGPT</div>
+      <div class="score">Reject <small>/ 当前版本</small></div>
+      <ul>
+        <li>理论正确性 3/10 · 算法新颖性 5/10</li>
+        <li>实验完整性 3/10 · 实验结果 5/10</li>
+        <li>工程可行性 6/10 · 研究潜力 7/10</li>
+        <li>“先解决概率测度和重加权，再做 CIFAR-10”</li>
+      </ul>
+    </div>
+    <div class="review-card">
+      <div class="k">我们的核对</div>
+      <div class="score">10 接受 <small>/ 2 反证</small></div>
+      <ul>
+        <li>接受：对象不一致、EPD raw 落后、2 seeds、entropy head 冗余、四模态共享风险、文本不能用连续 VP-SDE、ESS/BPTT/CFG 风险</li>
+        <li>反证：Λ 不是“只有 KL 积分项”；E[e<sup>−Λ</sup>]=1.017 不违反不等式</li>
+        <li>部分：λ 扫描的因果归因（n=2 不足）</li>
+      </ul>
+    </div>
+  </div>
+
+  <h3>7.1 两条误读与证据</h3>
+  <div class="grid-2">
+    <div class="card accent"><span class="tag">误读 01</span><h4>“你把 KL 积分项当密度比，Jarzynski 不成立”</h4><p>评审 §3.3 自己给出的完整 log-ratio 是 ℓ<sub>k</sub> = Δt‖δb‖²/(2β<sub>k</sub>) + √(Δt/β<sub>k</sub>)δb<sub>k</sub><sup>⊤</sup>ε<sub>k</sub>；我们的 Λ<sub>k</sub> 由二次差精确算出，逐项与之相同。Λ 含鞅项，A 才是 KL 积分项。E<sub>Q</sub>[e<sup>−Λ</sup>]=1 是精确的。</p></div>
+    <div class="card teal"><span class="tag">误读 02</span><h4>“ρ≥0 ⇒ E[e<sup>−ρ</sup>]≤1，1.017 不可能”</h4><p>它假设 ρ 逐点非负。实际重加权用的是可负的 Λ：EPD K=2 的 Λ 最小值 −3.31，32.8% 轨迹为负；EPDA 28.8% 为负。所以 E[e<sup>−Λ</sup>] 可以大于 1；1.017 是 3000 样本的 MC 误差。</p></div>
+  </div>
+
+  <h3>7.2 逐条回应</h3>
+  <div class="table-wrap result-table">
+    <table>
+      <thead><tr><th>#</th><th>评审意见</th><th>判定</th><th>处理</th></tr></thead>
+      <tbody>
+        <tr><td class="num">1</td><td>“把 Girsanov KL 积分项当密度比代入 Jarzynski，数学不成立”</td><td class="win">反证</td><td>Λ 就是评审 §3.3 的完整 log-ratio（含鞅项）；E[e<sup>−Λ</sup>]=1 精确。证据：Λ 32.8% 为负、min −3.31；E[Λ]=0.414，KL(q‖p<sub>K</sub>)=0.236≤0.414。</td></tr>
+        <tr><td class="num">2</td><td>“ρ≥0 ⇒ E[e<sup>−ρ</sup>]≤1，1.017 不可能”</td><td class="win">反证</td><td>把 A（action）误当成 Λ（log-ratio）；Λ 可负。1.017 是 MC 误差。</td></tr>
+        <tr><td class="num">3</td><td>“理论对象不一致（连续 KL / K 步学生 / 200 步教师 / 确定性端点）”</td><td>接受</td><td>新增三对象表；所有等式限定在 Q<sup>K</sup> 与 P<sup>K</sup>；新增 KL(q‖p<sub>0</sub>) 不成立的数值证据。</td></tr>
+        <tr><td class="num">4</td><td>“EPD 训练效果未证明，K=2 raw 明显落后”</td><td>接受</td><td>如实披露；纯 EPD 定位为“低熵产+纠偏器”，不作为 raw SOTA；EPDA 作为实用变体。</td></tr>
+        <tr><td class="num">5</td><td>“2 seeds、单一分布、统计不足”</td><td>接受</td><td>原型标注 n=2；真实模态实验 ≥5 seeds + bootstrap CI。</td></tr>
+        <tr><td class="num">6</td><td>“重加权必须用完整路径密度比，不能叫 action-based heuristic”</td><td>接受（术语）</td><td>训练用 A，推理用 Λ；文档与代码注释统一改名。</td></tr>
+        <tr><td class="num">7</td><td>“λ 扫描不能证明 EPD 项起作用，可能只是优化轨迹/随机性”</td><td>部分</td><td>λ=2 优于 ED 的幅度小（9%），n=2 不足；新增 λ∈{0,0.5,1,2,∞} 与同梯度尺度对照到实验计划。</td></tr>
+        <tr><td class="num">8</td><td>“应重定位为 Path-Space Corrected Few-Step Generation / Path-to-Endpoint 分解”</td><td>接受</td><td>本报告 §3.5 采用 KL(Q‖P)=KL(q<sub>K</sub>‖p<sub>K</sub>)+I<sub>path</sub> 作为核心恒等式；标题定位为路径空间熵产蒸馏。</td></tr>
+        <tr><td class="num">9</td><td>“entropy head 冗余，应删除”</td><td>接受</td><td>架构删除 entropy head。</td></tr>
+        <tr><td class="num">10</td><td>“四模态共享 DiT 会稀释容量；文本不能用连续 VP-SDE”</td><td>接受</td><td>共享主干+模态 adapter+模态归一化；文本只做条件；三种架构对照。</td></tr>
+        <tr><td class="num">11</td><td>“先 CIFAR-10，不要直接上四模态”</td><td>接受</td><td>阶段 A 图像必须，B/C/D 扩展；失败判据写明。</td></tr>
+        <tr><td class="num">12</td><td>“ESS 高维指数衰减、BPTT 显存、CFG drift”</td><td>接受</td><td>写入边界与实验设计。</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="table-cap">表 8 — 评审原文见 <a href="assets/chatgpt-review-full.txt">assets/chatgpt-review-full.txt</a>（25,629 字符）；提问见 <a href="assets/chatgpt-review-question.md">assets/chatgpt-review-question.md</a>。</div>
+
+  <div class="quote">“你当前最有研究价值的发现，可能不是：熵产损失能够改善少步扩散蒸馏。而是：少步随机生成模型存在路径分布误差与端点生成误差之间的显著差异。”<span class="who">— ChatGPT 评审，2026-11-30；我们采纳为 §3.5 的核心</span></div>
+</section>
+
+<!-- ================= LIMITS ================= -->
+<section id="limits">
+  <div class="sec-head"><div class="sec-num">08 / LIMITS</div><h2>边界比结论更重要</h2></div>
+  <div class="grid-2">
+    <div class="card accent"><span class="tag">L1</span><h4>目标偏差是硬约束</h4><p>EPD 的精确上界只对 p<sub>K</sub>；对 p<sub>0</sub> 的缺口是教师离散化误差，K 越小越大。EPDA 的端点锚是必要的，不是“可选技巧”。如果教师本身离散化很差，EPD 无法靠重加权补救。</p></div>
+    <div class="card teal"><span class="tag">L2</span><h4>ESS 指数衰减</h4><p>高维下 Λ 方差随维度增长，ESS ratio 可能趋 0。需要分块重要性采样、方差缩减，或只把 ESS 当诊断而不做重加权。EPD 训练降低 E[A]，但不保证 ESS 可用。</p></div>
+    <div class="card gold"><span class="tag">L3</span><h4>BPTT 显存与梯度</h4><p>K 步共享权重 + 高维 token，必须 gradient checkpointing。不能简单 stop-gradient 后仍宣称优化原目标；截断 BPTT 只能作为消融。</p></div>
+    <div class="card"><span class="tag">L4</span><h4>统计与合成先验</h4><p>2D 原型 n=2；性能差异（0.00445 vs 0.00487）统计力不足。真实模态必须 ≥5 seeds；合成实验只证明机制，不证明 SOTA。CFG 教师 drift 必须包含 guidance，否则目标分布偏移。</p></div>
+  </div>
+
+  <div class="quote">本报告不宣称“EPD 全面超越 ED/SM”。它宣称的是：路径误差与端点误差可以分开测量、分开优化；路径 KL 的精确保证只对离散教师；端点锚与 Jarzynski 纠偏各自补一块，且两者此消彼长。真实模态的胜负要等 CIFAR-10 / BAIR / LibriSpeech。<span class="who">— 交付边界</span></div>
+</section>
+
+<!-- ================= REFS ================= -->
+<section id="refs">
+  <div class="sec-head"><div class="sec-num">09 / REFERENCES</div><h2>参考与数据</h2></div>
+  <p class="lede">论文均来自 arXiv；本地语料统计来自 <code>ai-paper-atlas-20261129</code>（14,374 篇）；扫描结果与全部实验数据可复现。</p>
+  <div class="refs">
+    <div class="ref"><span class="id">2606.18290</span> Stochastic Thermodynamics and SDE-based Generative Models.</div>
+    <div class="ref"><span class="id">2606.17252</span> Stochastic Thermodynamics of Score Matching in Diffusion Models.</div>
+    <div class="ref"><span class="id">2506.07843</span> Jarzynski Reweighting for Training Energy-Based Models / discrete error correction.</div>
+    <div class="ref"><span class="id">2410.02711</span> NETS: Neural Exponential Transport Sampler / AIS proposal drift learning.</div>
+    <div class="ref"><span class="id">2605.06376</span> Continuous-Time Distribution Matching for Few-Step Diffusion Distillation.</div>
+    <div class="ref"><span class="id">2611.12978</span> Trajectory-Regularized Distribution Distillation for One-Step Generation.</div>
+    <div class="ref"><span class="id">2611.31969</span> DexOPD: Dual-Extrapolation On-Policy Distillation for Diffusion Models.</div>
+    <div class="ref"><span class="id">2611.04386</span> StepX-OPD: Rethinking Multi-Teacher On-Policy Distillation in Diffusion Models.</div>
+    <div class="ref"><span class="id">2510.06174</span> Thermodynamic performance bounds for generative models.</div>
+    <div class="ref"><span class="id">2605.00229</span> A unified thermodynamic view of fine-tuning.</div>
+    <div class="ref"><span class="id">2605.21933</span> Training irreversibility in diffusion models.</div>
+    <div class="ref"><span class="id">2606.…</span> 其余 146 条扫描记录见 <code>research/arxiv_scan.json</code>。</div>
+  </div>
+  <p class="small muted" style="margin-top:22px">本地数据：<code>research/arxiv_scan.json</code>（146 条）、<code>results/final_summary.json</code>（32 组）、<code>results/bound_check.json</code>（上界验证）、<code>research/chatgpt-review-full.txt</code>（评审全文）。复现脚本：<code>tools/final_analysis.py</code>、<code>tools/anchor_sweep.py</code>、<code>tools/bound_check.py</code>。</p>
+</section>
+
+</main>
+
+<footer>
+  <div class="inner">
+    <div>EPD / EPDA · 路径空间熵产蒸馏 · 面向图像 / 视频 / 音频 / 多模态少步生成 · 2026-11-30</div>
+    <div class="mono">SURVEY 146 · RUNS 32 · ASSERTIONS 16/16 · REVIEW 25,629 CHARS</div>
+  </div>
+</footer>
+
+<script src="assets/katex/katex.min.js"></script>
+<script src="assets/katex/contrib/auto-render.min.js"></script>
+<script src="assets/app.js"></script>
+</body>
+</html>
